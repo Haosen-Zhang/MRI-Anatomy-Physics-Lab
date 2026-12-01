@@ -341,6 +341,7 @@ export class DisassemblyController {
     if (this.dirty || this.state.playing || Math.abs(this.scene.tablePosition - this.scene.tableTarget) > 0.001) {
       this.applyTransforms();
       this.applyAppearanceOnly();
+      if (this.scene.markShadowsDirty) this.scene.markShadowsDirty();
       this.lastAppliedProgress = this.state.progress;
       this.dirty = this.state.playing;
     }

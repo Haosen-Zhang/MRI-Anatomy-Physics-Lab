@@ -30,21 +30,43 @@ const PHANTOM_RADIUS = 0.58;
 function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
 function deg(rad) { return (rad * 180) / Math.PI; }
 
-function canvasLabel(text, color = "#dceaeF", width = 768, height = 144) {
+function canvasLabel(text, color = "#dceaeF", width = 1024, height = 192) {
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext("2d");
   ctx.clearRect(0, 0, width, height);
-  ctx.font = '500 46px "SFMono-Regular", Menlo, monospace';
+  let fontSize = 46;
+  ctx.font = "600 " + fontSize + 'px "SFMono-Regular", Menlo, monospace';
+  let measured = ctx.measureText(text).width;
+  const maxTextW = width - 124;
+  if (measured > maxTextW) {
+    fontSize = Math.max(24, Math.floor((fontSize * maxTextW) / measured));
+    ctx.font = "600 " + fontSize + 'px "SFMono-Regular", Menlo, monospace';
+    measured = ctx.measureText(text).width;
+  }
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillStyle = "rgba(3,9,13,.82)";
-  ctx.fillRect(0, 0, width, height);
-  ctx.strokeStyle = "rgba(125,201,223,.28)";
-  ctx.strokeRect(1, 1, width - 2, height - 2);
+  const boxW = Math.min(width - 12, Math.max(200, measured + 96));
+  const boxH = Math.min(height - 16, 118);
+  const bx = (width - boxW) / 2;
+  const by = (height - boxH) / 2;
+  const radius = 22;
+  const bg = ctx.createLinearGradient(0, by, 0, by + boxH);
+  bg.addColorStop(0, "rgba(10, 22, 32, .88)");
+  bg.addColorStop(1, "rgba(4, 10, 16, .92)");
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.roundRect(bx, by, boxW, boxH, radius);
+  ctx.fill();
+  ctx.lineWidth = 2.4;
+  ctx.strokeStyle = "rgba(145, 214, 236, .38)";
+  ctx.stroke();
   ctx.fillStyle = color;
-  ctx.fillText(text, width / 2, height / 2 + 2);
+  ctx.beginPath();
+  ctx.arc(bx + 32, height / 2, 7.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillText(text, bx + 48 + (boxW - 64) / 2, height / 2 + 2);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
@@ -806,7 +828,6 @@ export class PhysicsLab {
   drawSequence() {
     const canvas = this.seqCanvas;
     if (!canvas) return;
-    const parent = canvas.parentElement;
     const cssW = Math.max(160, canvas.clientWidth || 600);
     const cssH = Math.max(100, canvas.clientHeight || 160);
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -817,67 +838,167 @@ export class PhysicsLab {
     const ctx = canvas.getContext("2d");
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cssW, cssH);
-    const padL = 4, padR = 8, padT = 7, padB = 36;
+    const padL = 6, padR = 10, padT = 8, padB = 34;
     const plotW = cssW - padL - padR;
     const plotH = cssH - padT - padB;
     const xFor = (t) => padL + (t / 2) * plotW;
     const rowH = plotH / 5;
-    const rows = ["RF", "Gz", "Gy", "Gx", "ADC"];
     const colors = ["#b493ff", "#f3a04d", "#e3cf7d", "#ff8448", "#53e3c4"];
-    ctx.strokeStyle = "rgba(119,161,179,.12)";
-    ctx.lineWidth = 1;
-    for (let t = 0; t <= 2; t += 0.25) {
+    const baseY = (row) => padT + rowH * (row + 0.62);
+
+    // Subtle oscilloscope graticule
+    for (let t = 0; t <= 2.001; t += 0.125) {
       const x = xFor(t);
+      const major = Math.abs(t - Math.round(t)) < 1e-3;
+      ctx.strokeStyle = major ? "rgba(145,212,235,.22)" : "rgba(119,161,179,.08)";
+      ctx.lineWidth = major ? 1.2 : 1;
       ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + plotH); ctx.stroke();
     }
     for (let i = 0; i < 5; i += 1) {
-      const y = padT + rowH * i + rowH * 0.72;
-      ctx.strokeStyle = "rgba(112,151,168,.14)";
+      const y = baseY(i);
+      ctx.strokeStyle = "rgba(130,175,196,.16)";
+      ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + plotW, y); ctx.stroke();
-      // row label
-      ctx.fillStyle = colors[i];
-      ctx.font = '12px "SFMono-Regular", Menlo, monospace';
-      ctx.globalAlpha = 0.8;
     }
-    const drawBlock = (row, t0, t1, height, color, alpha = 0.65) => {
+
+    const drawTrapezoid = (row, t0, t1, amp, color, fillAlpha = 0.24) => {
       const x0 = xFor(t0), x1 = xFor(t1);
-      const base = padT + rowH * (row + 0.72);
+      const w = Math.max(2, x1 - x0);
+      const ramp = Math.min(w * 0.18, 7);
+      const y0 = baseY(row);
+      const yPeak = y0 - rowH * amp;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x0 + ramp, yPeak);
+      ctx.lineTo(x1 - ramp, yPeak);
+      ctx.lineTo(x1, y0);
+      ctx.closePath();
       ctx.fillStyle = color;
-      ctx.globalAlpha = alpha;
-      ctx.fillRect(x0, base - rowH * height, Math.max(1, x1 - x0), rowH * height);
-      ctx.globalAlpha = 1;
-    };
-    const drawLine = (row, t0, t1, height, color) => {
-      const base = padT + rowH * (row + 0.72);
+      ctx.globalAlpha = fillAlpha;
+      ctx.fill();
+      ctx.globalAlpha = 0.92;
       ctx.strokeStyle = color;
-      ctx.globalAlpha = 0.7;
-      ctx.beginPath(); ctx.moveTo(xFor(t0), base); ctx.lineTo(xFor(t1), base - rowH * height); ctx.lineTo(xFor(t1), base); ctx.stroke();
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
       ctx.globalAlpha = 1;
     };
-    for (const offset of [0, 1]) {
-      drawBlock(0, offset + 0.02, offset + 0.12, 0.7, "#b493ff", 0.7);
-      drawBlock(1, offset + 0.02, offset + 0.18, 0.55, "#f3a04d", 0.58);
-      drawBlock(1, offset + 0.27, offset + 0.31, 0.26, "#f3a04d", 0.4);
-      drawBlock(2, offset + 0.2, offset + 0.28, 0.38, "#e3cf7d", 0.58);
-      drawBlock(3, offset + 0.33, offset + 0.38, 0.2, "#ff8448", 0.35);
-      drawBlock(3, offset + 0.38, offset + 0.68, 0.48, "#ff8448", 0.55);
-      for (let i = 0; i < 18; i += 1) {
-        const t = offset + 0.41 + i * 0.0135;
-        drawBlock(4, t, t + 0.006, 0.22 + (i % 3) * 0.05, "#53e3c4", 0.85);
+
+    const drawSincRF = (t0, t1, color) => {
+      const x0 = xFor(t0), x1 = xFor(t1);
+      const y0 = baseY(0);
+      const steps = 44;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      for (let i = 0; i <= steps; i += 1) {
+        const u = i / steps;
+        const x = x0 + (x1 - x0) * u;
+        const z = (u - 0.5) * 6 * Math.PI;
+        const sinc = Math.abs(z) < 1e-4 ? 1 : Math.sin(z) / z;
+        const win = 0.5 - 0.5 * Math.cos(2 * Math.PI * u);
+        const y = y0 - sinc * win * rowH * 0.72;
+        ctx.lineTo(x, y);
       }
-    }
+      ctx.lineTo(x1, y0);
+      ctx.fillStyle = color;
+      ctx.globalAlpha = 0.22;
+      ctx.fill();
+      ctx.globalAlpha = 0.96;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.65;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    };
+
+    const drawPhaseLadder = (t0, t1, activeStep, color) => {
+      const x0 = xFor(t0), x1 = xFor(t1);
+      const w = Math.max(4, x1 - x0);
+      const ramp = Math.min(w * 0.2, 6);
+      const y0 = baseY(2);
+      for (let s = -3; s <= 3; s += 1) {
+        const amp = (s / 3) * 0.44;
+        const yPeak = y0 - rowH * amp;
+        const isCurrent = s === activeStep;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x0 + ramp, yPeak);
+        ctx.lineTo(x1 - ramp, yPeak);
+        ctx.lineTo(x1, y0);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = isCurrent ? 1.7 : 1;
+        ctx.globalAlpha = isCurrent ? 0.95 : 0.26;
+        ctx.stroke();
+        if (isCurrent) {
+          ctx.lineTo(x0, y0);
+          ctx.fillStyle = color;
+          ctx.globalAlpha = 0.2;
+          ctx.fill();
+        }
+      }
+      ctx.globalAlpha = 1;
+    };
+
+    const drawReadoutEcho = (t0, t1, color) => {
+      const x0 = xFor(t0), x1 = xFor(t1);
+      const y0 = baseY(4);
+      // ADC gate box
+      ctx.fillStyle = color;
+      ctx.globalAlpha = 0.1;
+      ctx.fillRect(x0, y0 - rowH * 0.5, x1 - x0, rowH * 0.76);
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = 0.45;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x0, y0 - rowH * 0.5, x1 - x0, rowH * 0.76);
+      // Gradient-echo packet peaking at TE
+      const steps = 64;
+      ctx.beginPath();
+      for (let i = 0; i <= steps; i += 1) {
+        const u = i / steps;
+        const x = x0 + (x1 - x0) * u;
+        const d = (u - 0.5) * 2;
+        const env = Math.exp(-d * d * 4.2);
+        const osc = Math.cos(d * 18);
+        const y = y0 - env * osc * rowH * 0.44;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.globalAlpha = 0.96;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    };
+
+    [0, 1].forEach((offset, trIdx) => {
+      drawSincRF(offset + 0.02, offset + 0.12, colors[0]);
+      drawTrapezoid(1, offset + 0.02, offset + 0.12, 0.56, colors[1], 0.26);
+      drawTrapezoid(1, offset + 0.12, offset + 0.18, -0.34, colors[1], 0.18);
+      drawPhaseLadder(offset + 0.2, offset + 0.28, trIdx === 0 ? 2 : 1, colors[2]);
+      drawTrapezoid(3, offset + 0.33, offset + 0.40, -0.34, colors[3], 0.18);
+      drawTrapezoid(3, offset + 0.40, offset + 0.68, 0.5, colors[3], 0.24);
+      drawReadoutEcho(offset + 0.41, offset + 0.64, colors[4]);
+    });
+
+    // Playhead cursor with luminous halo
     const cursorX = xFor(this.seqTime);
-    ctx.strokeStyle = "rgba(159,226,242,.6)";
+    const glow = ctx.createLinearGradient(cursorX - 10, 0, cursorX + 10, 0);
+    glow.addColorStop(0, "rgba(145,228,255,0)");
+    glow.addColorStop(0.5, "rgba(145,228,255,.18)");
+    glow.addColorStop(1, "rgba(145,228,255,0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(cursorX - 10, padT, 20, plotH);
+    ctx.strokeStyle = "#91e4ff";
+    ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(cursorX, padT); ctx.lineTo(cursorX, padT + plotH); ctx.stroke();
-    ctx.fillStyle = "rgba(159,226,242,.85)";
-    ctx.beginPath(); ctx.arc(cursorX, padT, 2, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = "#aebfcb";
-    ctx.font = '12px "SFMono-Regular", Menlo, monospace';
-    ctx.fillText("TR", xFor(0) + 4, cssH - 21);
-    ctx.fillText("TR", xFor(1) + 4, cssH - 21);
-    ctx.fillText("TE", xFor(0.48) - 6, cssH - 21);
+    ctx.fillStyle = "#91e4ff";
+    ctx.beginPath(); ctx.arc(cursorX, padT + 2, 3, 0, Math.PI * 2); ctx.fill();
+
+    ctx.fillStyle = "#b8cad6";
+    ctx.font = '500 11px "SFMono-Regular", Menlo, monospace';
+    ctx.fillText("TR 1", xFor(0) + 5, cssH - 19);
+    ctx.fillText("TR 2", xFor(1) + 5, cssH - 19);
+    ctx.fillStyle = "#53e3c4";
+    ctx.fillText("TE", xFor(0.525) - 7, cssH - 19);
+    ctx.fillStyle = "#8fa5b5";
     ctx.textAlign = "right";
-    ctx.fillText("2 TR · NOT TO SCALE", cssW - padR, cssH - 4);
+    ctx.fillText("SCHEMATIC GRE · 2 TR · NOT TO SCALE", cssW - padR, cssH - 4);
     ctx.textAlign = "left";
   }
 

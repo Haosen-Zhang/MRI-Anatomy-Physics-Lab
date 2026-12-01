@@ -8,7 +8,7 @@
   <meta name="description" content="MRI Anatomy & Physics Lab — interactive 3D superconducting MRI teardown, engineering explorer and MRI physics teaching laboratory." />
   <title>MRI Anatomy &amp; Physics Lab — Interactive 3D MRI System</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23040a0f'/%3E%3Ccircle cx='32' cy='32' r='21' fill='none' stroke='%2366a5bd' stroke-width='2'/%3E%3Ccircle cx='32' cy='32' r='12' fill='none' stroke='%235f9fe8' stroke-width='2'/%3E%3Ccircle cx='32' cy='32' r='3' fill='%2391e4ff'/%3E%3Cpath d='M32 3v8M32 53v8M3 32h8M53 32h8' stroke='%233a5666' stroke-width='2'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="./styles.css?v=20261104-readability" />
+  <link rel="stylesheet" href="./styles.css?v=20261130-visual" />
 </head>
 <body class="is-booting">
   <div id="stage" class="stage-canvas" role="application" tabindex="0" aria-label="Interactive three-dimensional MRI system. Drag to orbit, scroll or pinch to zoom, and select components to inspect."></div>
@@ -78,6 +78,7 @@
         <div class="scene-actions">
           <button type="button" class="scene-small-button" id="labels-button" aria-pressed="true" title="Toggle component labels"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m20.4 13.4-7 7a2 2 0 0 1-2.8 0L3 12.8V3h9.8l7.6 7.6a2 2 0 0 1 0 2.8Z"/><circle cx="8" cy="8" r="1.2"/></svg><span data-i18n="labels">标注</span></button>
           <button type="button" class="scene-small-button" id="camera-reset-button" title="Reset view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 15v5h-5M5.3 5.4A9 9 0 0 1 20.7 12M18.7 18.6A9 9 0 0 1 3.3 12"/></svg><span data-i18n="resetView">复位</span></button>
+          <button type="button" class="scene-small-button immersive-button" id="immersive-button" aria-pressed="false" title="Immersive view (F)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg><span data-i18n="immersive">沉浸</span></button>
         </div>
       </div>
       <div class="isocenter-tag" id="isocenter-tag" aria-hidden="true"><span class="isocenter-tag__cross"></span><span>ISO</span></div>
@@ -140,6 +141,6 @@
     <div class="boot-screen" id="boot-screen"><div class="boot-core"><div class="boot-orbit" aria-hidden="true"><i></i><i></i><i></i></div><div class="boot-brand">MRI <span>ANATOMY</span> &amp; PHYSICS LAB</div><div class="boot-sub">3.0 T SUPERCONDUCTING MRI · GENERIC TEACHING MODEL</div><div class="boot-progress"><span id="boot-progress-fill"></span></div><div class="boot-status"><span id="boot-status-text">INITIALISING GEOMETRY</span><b id="boot-percent">00%</b></div><div class="boot-disclaimer">GENERIC ENGINEERING RECONSTRUCTION · NOT FOR CLINICAL USE</div></div></div>
   </div>
   <noscript><div class="noscript">This interactive laboratory requires JavaScript and WebGL 2.</div></noscript>
-  <script src="./js/app.bundle.js?v=20261104-readability" defer></script>
+  <script src="./js/app.bundle.js?v=20261130-visual" defer></script>
 </body>
 </html>

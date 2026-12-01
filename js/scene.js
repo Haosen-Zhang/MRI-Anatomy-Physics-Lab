@@ -1,6 +1,12 @@
 
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { OutlinePass } from "three/addons/postprocessing/OutlinePass.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { createMaterials } from "./materials.js";
 import { buildAllHardware } from "./hardware.js";
 import { PART_MAP } from "./componentsData.js";
@@ -51,83 +57,117 @@ function glowTexture() {
   });
 }
 
-function makeFloorTexture() {
-  return makeCanvasTexture(2048, 2048, (ctx, w, h) => {
-    ctx.clearRect(0, 0, w, h);
-    const cx = w / 2;
-    const cy = h / 2;
-    const bg = ctx.createRadialGradient(cx, cy, 30, cx, cy, w * 0.65);
-    bg.addColorStop(0, "rgba(18, 35, 45, .36)");
-    bg.addColorStop(0.46, "rgba(7, 15, 21, .18)");
-    bg.addColorStop(1, "rgba(2, 5, 8, 0)");
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, w, h);
-
-    ctx.strokeStyle = "rgba(105, 142, 158, .07)";
-    ctx.lineWidth = 1.2;
-    const step = 64;
-    for (let x = 0; x <= w; x += step) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, h);
-      ctx.stroke();
-    }
-    for (let y = 0; y <= h; y += step) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(w, y);
-      ctx.stroke();
-    }
-    ctx.strokeStyle = "rgba(119, 163, 181, .13)";
-    ctx.lineWidth = 2;
-    for (let x = 0; x <= w; x += step * 4) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, h);
-      ctx.stroke();
-    }
-    for (let y = 0; y <= h; y += step * 4) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(w, y);
-      ctx.stroke();
-    }
-    // Stage rings
-    for (const [r, alpha, width] of [[w * 0.23, 0.19, 2], [w * 0.33, 0.08, 1.2], [w * 0.41, 0.11, 1.4]]) {
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, TAU);
-      ctx.strokeStyle = "rgba(119, 174, 193, " + alpha + ")";
-      ctx.lineWidth = width;
-      ctx.stroke();
-    }
-    ctx.strokeStyle = "rgba(152, 196, 211, .14)";
-    ctx.lineWidth = 1;
-    for (let i = 0; i < 64; i += 1) {
-      const a = (TAU * i) / 64;
-      const inner = w * 0.412;
-      const outer = inner + (i % 8 === 0 ? 24 : 10);
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(a) * inner, cy + Math.sin(a) * inner);
-      ctx.lineTo(cx + Math.cos(a) * outer, cy + Math.sin(a) * outer);
-      ctx.stroke();
-    }
-    // Coordinate cross
-    ctx.strokeStyle = "rgba(136, 180, 197, .12)";
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - w * 0.45);
-    ctx.lineTo(cx, cy + w * 0.45);
-    ctx.moveTo(cx - w * 0.45, cy);
-    ctx.lineTo(cx + w * 0.45, cy);
-    ctx.stroke();
-  }, { linear: false });
-}
-
 function capRoundedSquareFrame(outerW, outerH, innerW, innerH, radius, material, z) {
   const shape = roundedRectShape(outerW, outerH, radius);
   shape.holes.push(roundedRectHole(innerW, innerH, Math.max(0.02, radius - 0.03), 0, 0));
   const mesh = extrudeShape(shape, 0.012, material, 0.004, 32);
   mesh.position.z = z;
   return mesh;
+}
+
+// Screen-space studio backdrop: a soft key glow behind the scanner fading into a
+// deep blue-black vignette. Per-pixel noise dithers the gradient to avoid banding.
+function makeBackdropTexture() {
+  const w = 1280;
+  const h = 800;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d");
+  const base = ctx.createLinearGradient(0, 0, 0, h);
+  base.addColorStop(0, "#08111a");
+  base.addColorStop(0.55, "#050c13");
+  base.addColorStop(1, "#020509");
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, w, h);
+  const glow = (x, y, r, stops) => {
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    stops.forEach(([o, c]) => g.addColorStop(o, c));
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+  };
+  ctx.globalCompositeOperation = "lighter";
+  glow(w * 0.5, h * 0.44, w * 0.46, [[0, "rgba(38, 86, 112, .42)"], [0.42, "rgba(20, 50, 70, .2)"], [1, "rgba(0,0,0,0)"]]);
+  glow(w * 0.5, h * 0.05, w * 0.42, [[0, "rgba(90, 150, 185, .12)"], [1, "rgba(0,0,0,0)"]]);
+  glow(w * 0.82, h * 0.62, w * 0.3, [[0, "rgba(120, 78, 40, .07)"], [1, "rgba(0,0,0,0)"]]);
+  glow(w * 0.16, h * 0.58, w * 0.3, [[0, "rgba(70, 70, 150, .06)"], [1, "rgba(0,0,0,0)"]]);
+  ctx.globalCompositeOperation = "source-over";
+  const vignette = ctx.createRadialGradient(w * 0.5, h * 0.46, w * 0.22, w * 0.5, h * 0.5, w * 0.72);
+  vignette.addColorStop(0, "rgba(0,0,0,0)");
+  vignette.addColorStop(1, "rgba(0,2,4,.72)");
+  ctx.fillStyle = vignette;
+  ctx.fillRect(0, 0, w, h);
+  const image = ctx.getImageData(0, 0, w, h);
+  const data = image.data;
+  let seed = 1337;
+  for (let i = 0; i < data.length; i += 4) {
+    seed = (seed * 16807) % 2147483647;
+    const n = ((seed / 2147483647) - 0.5) * 3.2;
+    data[i] += n; data[i + 1] += n; data[i + 2] += n;
+  }
+  ctx.putImageData(image, 0, 0);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+// Procedural engineering floor: anti-aliased minor/major grid, metrology rings with
+// angular ticks around the isocentre and a soft pool of light. Additive so it reads
+// as light on a dark floor and never occludes geometry.
+function makeFloorMaterial() {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uMinor: { value: new THREE.Color(0x3d6274) },
+      uMajor: { value: new THREE.Color(0x6aa6bf) },
+      uAccent: { value: new THREE.Color(0x7fd6ef) },
+      uPool: { value: new THREE.Color(0x1d4a60) },
+    },
+    vertexShader: /* glsl */`
+      varying vec3 vWorld;
+      void main() {
+        vec4 w = modelMatrix * vec4(position, 1.0);
+        vWorld = w.xyz;
+        gl_Position = projectionMatrix * viewMatrix * w;
+      }
+    `,
+    fragmentShader: /* glsl */`
+      uniform vec3 uMinor;
+      uniform vec3 uMajor;
+      uniform vec3 uAccent;
+      uniform vec3 uPool;
+      varying vec3 vWorld;
+      float gridLine(vec2 p, float s, float w) {
+        vec2 c = p / s;
+        vec2 g = abs(fract(c - 0.5) - 0.5) / (fwidth(c) * w);
+        return 1.0 - min(min(g.x, g.y), 1.0);
+      }
+      float ringLine(float r, float radius, float w) {
+        return 1.0 - smoothstep(w, w + fwidth(r) * 1.5, abs(r - radius));
+      }
+      void main() {
+        vec2 p = vWorld.xz;
+        vec2 c = p - vec2(0.0, 0.35);
+        float r = length(c);
+        float fade = 1.0 - smoothstep(1.2, 7.6, r);
+        float minor = gridLine(p, 0.25, 1.0) * 0.09;
+        float major = gridLine(p, 1.0, 1.25) * 0.2;
+        float rings = ringLine(r, 2.42, 0.004) * 0.42 + ringLine(r, 2.62, 0.0015) * 0.2 + ringLine(r, 3.6, 0.0015) * 0.12;
+        float ang = atan(c.y, c.x) / 6.2831853 + 0.5;
+        float tickMinor = step(0.86, fract(ang * 144.0)) * (1.0 - smoothstep(0.0, 0.035, abs(r - 2.66)));
+        float tickMajor = step(0.8, fract(ang * 24.0)) * (1.0 - smoothstep(0.0, 0.07, abs(r - 2.7)));
+        float ticks = (tickMinor * 0.22 + tickMajor * 0.4) * step(2.6, r);
+        float pool = 1.0 - smoothstep(0.0, 3.0, length(c * vec2(1.0, 0.72)));
+        vec3 col = (uMinor * minor + uMajor * major) * fade + uAccent * (rings + ticks) * (0.35 + 0.65 * fade) + uPool * pool * pool * 0.55;
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  });
 }
 
 export class MRIScene {
@@ -150,17 +190,22 @@ export class MRIScene {
     this.hiddenIds = new Set();
     this.lowPerformance = false;
     this.disposables = [];
+    this.viewInsets = { left: 0, right: 0, top: 0, bottom: 0 };
+    this.viewOffset = new THREE.Vector2(0, 0);
+    this.viewOffsetTarget = new THREE.Vector2(0, 0);
+    this.outlinePart = null;
+    this.shadowsDirty = true;
     this.initRenderer();
     this.initScene();
     this.initCamera();
     this.initControls();
     this.materials = createMaterials(this.renderer);
-    this.scene.environment = this.materials.environment;
-    this.scene.environmentIntensity = 0.72;
+    this.initEnvironment();
     this.initLights();
     this.buildHardware();
     this.buildStage();
     this.buildSectionCaps();
+    this.initComposer();
     this.initEvents();
     this.applyHomeView(false);
     this.resize();
@@ -169,23 +214,44 @@ export class MRIScene {
   initRenderer() {
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
-      alpha: true,
+      alpha: false,
       powerPreference: "high-performance",
       preserveDrawingBuffer: false,
     });
-    this.renderer.setClearColor(0x000000, 0);
+    this.renderer.setClearColor(0x03070b, 1);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    // Khronos PBR Neutral keeps the stable system colour coding (magnet blue,
+    // gradient amber, RF violet/teal) close to its authored hue.
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.toneMappingExposure = 1.06;
     this.renderer.localClippingEnabled = true;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
     this.renderer.domElement.setAttribute("aria-hidden", "true");
     this.host.appendChild(this.renderer.domElement);
   }
 
+  initEnvironment() {
+    // Neutral studio reflections (procedural, Three.js addon) blended with the
+    // authored dark room map gives metals crisp, believable highlights.
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const room = new RoomEnvironment();
+    this.studioEnvironment = pmrem.fromScene(room, 0.035).texture;
+    room.traverse((object) => {
+      if (object.geometry) object.geometry.dispose();
+      if (object.material) object.material.dispose();
+    });
+    pmrem.dispose();
+    this.scene.environment = this.studioEnvironment;
+    this.scene.environmentIntensity = 0.42;
+    this.scene.background = makeBackdropTexture();
+  }
+
   initScene() {
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2(0x03070b, 0.012);
+    this.scene.fog = new THREE.FogExp2(0x03070b, 0.018);
     this.root = new THREE.Group();
     this.root.name = "MRIteachingRoot";
     this.scene.add(this.root);
@@ -239,22 +305,41 @@ export class MRIScene {
   }
 
   initLights() {
-    this.scene.add(new THREE.HemisphereLight(0x93b5ca, 0x020508, 0.48));
-    const key = new THREE.DirectionalLight(0xe4f4ff, 2.4);
-    key.position.set(5.5, 7.2, 5.5);
-    this.scene.add(key);
-    const fill = new THREE.DirectionalLight(0x65a2c5, 1.25);
-    fill.position.set(-5.5, 3.5, 4.0);
+    this.scene.add(new THREE.HemisphereLight(0x9cc0d6, 0x05080c, 0.42));
+    const key = new THREE.DirectionalLight(0xeef7ff, 2.05);
+    key.position.set(4.6, 8.4, 5.2);
+    key.castShadow = true;
+    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.camera.left = -5.2;
+    key.shadow.camera.right = 5.2;
+    key.shadow.camera.top = 5.2;
+    key.shadow.camera.bottom = -5.2;
+    key.shadow.camera.near = 2;
+    key.shadow.camera.far = 22;
+    key.shadow.bias = -0.0004;
+    key.shadow.normalBias = 0.025;
+    key.shadow.radius = 6;
+    key.shadow.blurSamples = 12;
+    key.target.position.set(0.3, -0.6, 0.4);
+    this.scene.add(key, key.target);
+    this.keyLight = key;
+    const fill = new THREE.DirectionalLight(0x6fa8cf, 1.05);
+    fill.position.set(-5.5, 3.2, 4.0);
     this.scene.add(fill);
-    const back = new THREE.DirectionalLight(0x6fb8d5, 0.9);
-    back.position.set(0.6, 3.8, -7.0);
-    this.scene.add(back);
-    const warm = new THREE.PointLight(0xf3a36a, 6.5, 10, 2);
+    // Cool rim from behind separates the gantry silhouette from the backdrop.
+    const rim = new THREE.DirectionalLight(0x8fd0ff, 1.6);
+    rim.position.set(-1.8, 4.2, -7.0);
+    this.scene.add(rim);
+    const warm = new THREE.PointLight(0xf3a36a, 5.2, 10, 2);
     warm.position.set(4.8, 1.1, 2.5);
     this.scene.add(warm);
-    const cool = new THREE.PointLight(0x72d8ff, 3.2, 8, 2);
+    const cool = new THREE.PointLight(0x72d8ff, 3.0, 8, 2);
     cool.position.set(-2.2, 1.4, 2.8);
     this.scene.add(cool);
+    // Soft light spilling out of the bore mouth (illustrative studio lighting only).
+    const bore = new THREE.PointLight(0xa8e6ff, 0.95, 3.0, 2);
+    bore.position.set(0, 0.05, 1.25);
+    this.scene.add(bore);
   }
 
   buildHardware() {
@@ -296,6 +381,11 @@ export class MRIScene {
           this.pickMeshes.push(object);
           this.applyPartMaterial(object, cloneMap, part, descriptor.id);
           if (object.geometry) object.geometry.computeBoundingSphere();
+          // Only the floor receives shadows, so translucent shells never darken
+          // the internal hardware they are meant to reveal.
+          const mat = Array.isArray(object.material) ? object.material[0] : object.material;
+          object.castShadow = Boolean(mat && !mat.transparent && !mat.isMeshBasicMaterial && descriptor.id !== "rf-room");
+          object.receiveShadow = false;
         } else if (object.isLine || object.isLineSegments || object.isLineLoop) {
           this.applyPartMaterial(object, cloneMap, part, descriptor.id);
           object.userData.partId = descriptor.id;
@@ -338,35 +428,44 @@ export class MRIScene {
     stage.name = "stage";
     this.scene.add(stage);
 
-    const floorMaterial = new THREE.MeshBasicMaterial({
-      map: makeFloorTexture(),
-      transparent: true,
-      depthWrite: false,
-      toneMapped: false,
-    });
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(18, 18), floorMaterial);
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(22, 22), makeFloorMaterial());
     floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -1.145;
+    floor.position.y = -1.146;
+    floor.renderOrder = -3;
+    floor.userData.noRaycast = true;
     stage.add(floor);
+    this.floor = floor;
+
+    const shadowCatcher = new THREE.Mesh(
+      new THREE.PlaneGeometry(14, 14),
+      new THREE.ShadowMaterial({ color: 0x000000, opacity: 0.55, transparent: true, depthWrite: false })
+    );
+    shadowCatcher.rotation.x = -Math.PI / 2;
+    shadowCatcher.position.y = -1.142;
+    shadowCatcher.receiveShadow = true;
+    shadowCatcher.renderOrder = -2;
+    stage.add(shadowCatcher);
+    this.shadowCatcher = shadowCatcher;
 
     const contact = new THREE.Mesh(
       new THREE.PlaneGeometry(4.8, 4.8),
       new THREE.MeshBasicMaterial({
         map: glowTexture(),
         transparent: true,
-        opacity: 0.75,
+        opacity: 0.85,
         depthWrite: false,
         toneMapped: false,
       })
     );
     contact.rotation.x = -Math.PI / 2;
     contact.position.y = -1.139;
+    contact.renderOrder = -1;
     stage.add(contact);
 
     // isocenter floor marker, small and technical
     const isoRing = new THREE.Mesh(
       new THREE.RingGeometry(0.095, 0.105, 64),
-      new THREE.MeshBasicMaterial({ color: 0x638797, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false })
+      new THREE.MeshBasicMaterial({ color: 0x7fb6c9, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false })
     );
     isoRing.rotation.x = -Math.PI / 2;
     isoRing.position.set(0, -1.136, 0);
@@ -521,7 +620,7 @@ export class MRIScene {
     this.setHomeViewForViewport(animate);
   }
 
-  setView(view, duration = 760) {
+  setView(view, duration = 760, ease = "inOutCubic") {
     if (!view) return;
     const currentCam = this.camera;
     const target = new THREE.Vector3(view.target[0], view.target[1], view.target[2]);
@@ -545,6 +644,7 @@ export class MRIScene {
       endTarget: target.clone(),
       startTime: performance.now(),
       duration,
+      ease,
     };
     this.controls.enabled = false;
   }
@@ -604,6 +704,9 @@ export class MRIScene {
       this.camera = this.perspCamera;
     }
     this.replaceControls(target);
+    if (this.renderPass) this.renderPass.camera = this.camera;
+    if (this.outlinePass) this.outlinePass.renderCamera = this.camera;
+    this.applyViewOffset();
   }
 
   replaceControls(target) {
@@ -733,10 +836,89 @@ export class MRIScene {
 
   setSelectionOutline(part, visible) {
     if (!part) return;
-    const meshes = this.buildOutline(part);
-    part.outlineMaterial.clippingPlanes = this.clipPlane && visible ? [this.clipPlane] : [];
-    part.outlineMaterial.needsUpdate = true;
-    meshes.forEach((mesh) => { mesh.visible = visible; });
+    if (visible) this.outlinePart = part;
+    else if (this.outlinePart === part) this.outlinePart = null;
+    this.refreshOutline();
+  }
+
+  // Glowing edge outline via OutlinePass. Its mask shader ignores clipping planes,
+  // so clipped parts (sections / cutaway) fall back to the clip-aware ghost shell.
+  refreshOutline() {
+    const part = this.outlinePart;
+    const clipped = Boolean(part && part.materials.some((m) => m.clippingPlanes && m.clippingPlanes.length));
+    const usePass = Boolean(part && this.composer && !this.lowPerformance && !clipped);
+    if (this.outlinePass) this.outlinePass.selectedObjects = usePass ? part.pickMeshes.slice() : [];
+    this.parts.forEach((entry) => {
+      if (!entry.outlineMeshes && !(entry === part && !usePass)) return;
+      const show = entry === part && !usePass;
+      const meshes = this.buildOutline(entry);
+      entry.outlineMaterial.clippingPlanes = this.clipPlane && show ? [this.clipPlane] : [];
+      entry.outlineMaterial.needsUpdate = true;
+      meshes.forEach((mesh) => { mesh.visible = show; });
+    });
+  }
+
+  initComposer() {
+    const size = this.renderer.getSize(new THREE.Vector2());
+    const target = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4 });
+    this.composer = new EffectComposer(this.renderer, target);
+    this.renderPass = new RenderPass(this.scene, this.camera);
+    this.composer.addPass(this.renderPass);
+    this.outlinePass = new OutlinePass(new THREE.Vector2(size.x, size.y), this.scene, this.camera);
+    this.outlinePass.edgeStrength = 3.4;
+    this.outlinePass.edgeGlow = 0.9;
+    this.outlinePass.edgeThickness = 1.6;
+    this.outlinePass.visibleEdgeColor.set(0x9ae8ff);
+    this.outlinePass.hiddenEdgeColor.set(0x4fa6c4);
+    this.composer.addPass(this.outlinePass);
+    // High threshold: only genuinely bright emitters (status rings, active coil
+    // highlights, physics vectors) bloom; painted metal stays crisp.
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(size.x, size.y), 0.22, 0.45, 1.35);
+    this.composer.addPass(this.bloomPass);
+    this.composer.addPass(new OutputPass());
+  }
+
+  setViewInsets(insets, immediate = false) {
+    this.viewInsets = Object.assign({ left: 0, right: 0, top: 0, bottom: 0 }, insets);
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const cx = (this.viewInsets.left + (w - this.viewInsets.right)) / 2;
+    const cy = (this.viewInsets.top + (h - this.viewInsets.bottom)) / 2;
+    this.viewOffsetTarget.set(w / 2 - cx, h / 2 - cy);
+    if (immediate) {
+      this.viewOffset.copy(this.viewOffsetTarget);
+      this.applyViewOffset();
+    }
+  }
+
+  // Shift the projection centre into the free viewport between the floating
+  // panels, so the scanner is framed where the user can actually see it.
+  applyViewOffset() {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    [this.perspCamera, this.orthoCamera].forEach((camera) => {
+      camera.setViewOffset(w, h, this.viewOffset.x, this.viewOffset.y, w, h);
+    });
+  }
+
+  playIntro(duration = 2600) {
+    const home = window.innerWidth < 900 ? HOME_VIEWS.mobile : HOME_VIEWS.desktop;
+    const target = new THREE.Vector3(...home.target);
+    const end = new THREE.Vector3(...home.position);
+    const offset = end.clone().sub(target);
+    const spherical = new THREE.Spherical().setFromVector3(offset);
+    spherical.theta -= 0.85;
+    spherical.phi = Math.max(0.35, spherical.phi - 0.32);
+    spherical.radius *= 1.75;
+    const start = new THREE.Vector3().setFromSpherical(spherical).add(target);
+    this.camera.position.copy(start);
+    this.controls.target.copy(target);
+    this.camera.lookAt(target);
+    this.setView(home, duration, "outQuint");
+  }
+
+  markShadowsDirty() {
+    this.shadowsDirty = true;
   }
 
   fitPartIds(ids, duration = 850, margin = 1.35) {
@@ -808,12 +990,33 @@ export class MRIScene {
 
   update(dt, now) {
     if (this.cameraTween) {
-      const t = THREE.MathUtils.clamp((now - this.cameraTween.startTime) / this.cameraTween.duration, 0, 1);
-      const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-      this.camera.position.lerpVectors(this.cameraTween.startPos, this.cameraTween.endPos, e);
-      this.controls.target.lerpVectors(this.cameraTween.startTarget, this.cameraTween.endTarget, e);
+      const tween = this.cameraTween;
+      const t = THREE.MathUtils.clamp((now - tween.startTime) / tween.duration, 0, 1);
+      const e = tween.ease === "outQuint"
+        ? 1 - Math.pow(1 - t, 5)
+        : (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+      // Orbit along a spherical arc around the moving target instead of a straight
+      // line, so preset changes sweep around the gantry rather than through it.
+      if (!tween.s0) {
+        tween.s0 = new THREE.Spherical().setFromVector3(tween.startPos.clone().sub(tween.startTarget));
+        tween.s1 = new THREE.Spherical().setFromVector3(tween.endPos.clone().sub(tween.endTarget));
+        let dTheta = tween.s1.theta - tween.s0.theta;
+        dTheta = ((dTheta + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+        tween.dTheta = dTheta;
+        tween.sTmp = new THREE.Spherical();
+        tween.vTmp = new THREE.Vector3();
+      }
+      this.controls.target.lerpVectors(tween.startTarget, tween.endTarget, e);
+      tween.sTmp.set(
+        THREE.MathUtils.lerp(tween.s0.radius, tween.s1.radius, e),
+        THREE.MathUtils.lerp(tween.s0.phi, tween.s1.phi, e),
+        tween.s0.theta + tween.dTheta * e
+      );
+      this.camera.position.copy(this.controls.target).add(tween.vTmp.setFromSpherical(tween.sTmp));
       this.camera.lookAt(this.controls.target);
       if (t >= 1) {
+        this.camera.position.copy(tween.endPos);
+        this.controls.target.copy(tween.endTarget);
         this.cameraTween = null;
         this.controls.enabled = true;
         this.controls.update();
@@ -821,19 +1024,43 @@ export class MRIScene {
     } else {
       this.controls.update();
     }
+    if (this.viewOffset.distanceToSquared(this.viewOffsetTarget) > 0.01) {
+      const k = 1 - Math.exp(-dt * 7);
+      this.viewOffset.lerp(this.viewOffsetTarget, k);
+      this.applyViewOffset();
+    }
+    if (this.outlinePass && this.outlinePass.selectedObjects.length) {
+      this.outlinePass.edgeStrength = 3.2 + Math.sin(now * 0.0026) * 0.9;
+    }
     this.updateTable(dt);
     this.cameraTarget.copy(this.controls.target);
   }
 
   render() {
-    this.renderer.render(this.scene, this.camera);
+    if (this.shadowsDirty || this.renderer.shadowMap.needsUpdate) {
+      this.renderer.shadowMap.needsUpdate = true;
+      this.shadowsDirty = false;
+    }
+    if (this.composer && !this.lowPerformance) this.composer.render();
+    else this.renderer.render(this.scene, this.camera);
   }
 
   resize() {
     const w = window.innerWidth;
     const h = window.innerHeight;
-    this.renderer.setPixelRatio(this.lowPerformance ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    const ratio = this.lowPerformance ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+    this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(w, h);
+    if (this.composer) {
+      this.composer.setPixelRatio(Math.min(ratio, 1.75));
+      this.composer.setSize(w, h);
+    }
+    const lowShadows = this.lowPerformance;
+    if (this.keyLight && this.keyLight.castShadow === lowShadows) {
+      this.keyLight.castShadow = !lowShadows;
+      this.shadowsDirty = true;
+    }
+    if (this.shadowCatcher) this.shadowCatcher.visible = !lowShadows;
     const aspect = w / h;
     this.perspCamera.aspect = aspect;
     this.perspCamera.updateProjectionMatrix();
@@ -843,6 +1070,8 @@ export class MRIScene {
     this.orthoCamera.top = half;
     this.orthoCamera.bottom = -half;
     this.orthoCamera.updateProjectionMatrix();
+    this.setViewInsets(this.viewInsets, true);
+    this.refreshOutline();
   }
 
   dispose() {

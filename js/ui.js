@@ -379,6 +379,7 @@ export class LabelOverlay {
       el.className = "callout";
       el.dataset.part = part.id;
       el.dataset.side = "right";
+      if (part.color) el.style.setProperty("--part-color", part.color);
       el.title = [pick(part.name, lang), pick(part.name, lang === "zh" ? "en" : "zh"), pick(part.subtitle, lang)].join("\n");
       el.innerHTML = '<div class="callout__row"><span class="callout__index">' + pad(part.order) + '</span><span class="callout__name">' + esc(pick(part.name, lang)) + '</span></div><div class="callout__en">' + esc(pick(part.name, lang === "zh" ? "en" : "zh")) + '</div><div class="callout__meta">' + esc(pick(part.subtitle, lang)) + "</div>";
       el.addEventListener("click", (event) => {
@@ -389,7 +390,8 @@ export class LabelOverlay {
       const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
       const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
       const dot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-      dot.setAttribute("r", "2.3");
+      dot.setAttribute("r", "2.6");
+      if (part.color) g.style.setProperty("--part-color", part.color);
       g.appendChild(path);
       g.appendChild(dot);
       this.leaderGroup.appendChild(g);
@@ -419,7 +421,20 @@ export class LabelOverlay {
         if (r.width > 0 && r.left > 0 && r.left < width) right = Math.min(right, r.left - 12);
       }
     }
-    return { left, right, top, bottom: consoleTop - 26, width, height };
+    const bottomBase = consoleTop - 22;
+    let bottomLeft = bottomBase;
+    let bottomRight = bottomBase;
+    const hintEl = document.getElementById("interaction-hint");
+    if (hintEl && !hintEl.hidden) {
+      const hr = hintEl.getBoundingClientRect();
+      if (hr.height > 0) bottomLeft = Math.min(bottomLeft, hr.top - 12);
+    }
+    const axisEl = document.getElementById("axis-readout");
+    if (axisEl && !axisEl.hidden) {
+      const ar = axisEl.getBoundingClientRect();
+      if (ar.height > 0) bottomRight = Math.min(bottomRight, ar.top - 12);
+    }
+    return { left, right, top, bottom: bottomBase, bottomLeft, bottomRight, width, height };
   }
 
   update() {
@@ -469,19 +484,20 @@ export class LabelOverlay {
 
     const allPlaced = [];
     Object.entries(columns).forEach(([side, rows]) => {
-      const capacity = Math.max(0, Math.floor((safe.bottom - safe.top - 6 + gap) / (height + gap)));
+      const colBottom = side === "left" ? safe.bottomLeft : safe.bottomRight;
+      const capacity = Math.max(0, Math.floor((colBottom - safe.top - 6 + gap) / (height + gap)));
       rows.sort((a, b) => Number(b.part.id === this.controller.state.selectedId) - Number(a.part.id === this.controller.state.selectedId) || (b.part.labelPriority || 0) - (a.part.labelPriority || 0));
       rows.splice(capacity);
       rows.sort((a, b) => a.projected.y - b.projected.y);
       let cursor = safe.top + 6;
       rows.forEach((row) => {
-        const desired = Math.max(cursor, Math.min(safe.bottom - height, row.projected.y - height / 2));
+        const desired = Math.max(cursor, Math.min(colBottom - height, row.projected.y - height / 2));
         row.y = desired;
         cursor = desired + height + gap;
       });
       const last = rows.length ? rows[rows.length - 1].y + height : safe.top;
-      if (last > safe.bottom) {
-        let reverseCursor = safe.bottom - height;
+      if (last > colBottom) {
+        let reverseCursor = colBottom - height;
         for (let i = rows.length - 1; i >= 0; i -= 1) {
           rows[i].y = Math.min(rows[i].y, reverseCursor);
           reverseCursor = rows[i].y - gap - height;

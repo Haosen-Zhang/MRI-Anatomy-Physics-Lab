@@ -130,16 +130,68 @@ function animationLoop(now) {
   const dt = Math.min(0.05, Math.max(0.001, (now - (animationLoop.last || now)) / 1000));
   animationLoop.last = now;
   if (!scene) return;
+  animationLoop.frame = (animationLoop.frame || 0) + 1;
+  if (animationLoop.frame % 12 === 0) syncViewInsets();
   scene.update(dt, now);
   controller.update(dt);
   if (physics && physics.active) physics.update(dt, now);
   labels.update();
+  updateIsoTag();
   syncPlayButton();
   if (state.mode === "anatomy" && controller.state.displayMode !== lastDisplayMode) {
     lastDisplayMode = controller.state.displayMode;
     syncDisplayUI(); labels.refresh();
   }
   scene.render();
+}
+
+// Free viewport = area between the floating panels, top bar and console. The scene
+// shifts its projection centre there so the scanner is never hidden behind chrome.
+function syncViewInsets(immediate = false) {
+  if (!scene) return;
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  const topbar = document.querySelector(".topbar");
+  const top = topbar ? topbar.offsetTop + topbar.offsetHeight : 0;
+  const consoleEl = state.mode === "physics" ? dom.physicsConsole : dom.anatomyConsole;
+  let bottom = consoleEl && !consoleEl.hidden ? h - consoleEl.offsetTop : 0;
+  if (state.mode === "physics" && dom.labOverlay && !dom.labOverlay.hidden && w > 760) {
+    bottom = Math.max(bottom, (h - dom.labOverlay.offsetTop) * 0.55);
+  }
+  let left = 0;
+  let right = 0;
+  if (w > 1080 && !document.body.classList.contains("is-immersive")) {
+    const lp = document.getElementById("left-panel");
+    const rp = document.getElementById("right-panel");
+    if (lp) left = lp.offsetLeft + lp.offsetWidth;
+    if (rp) right = w - rp.offsetLeft;
+  }
+  const key = [left, right, top, bottom, w, h].map(Math.round).join("|");
+  if (!immediate && key === syncViewInsets.key) return;
+  syncViewInsets.key = key;
+  scene.setViewInsets({ left, right, top, bottom }, immediate);
+}
+
+const isoVector = new THREE.Vector3();
+function updateIsoTag() {
+  if (!dom.isocenterTag) return;
+  isoVector.set(0, 0, 0);
+  const p = scene.projectPosition(isoVector);
+  const visible = p.z < 1 && p.z > -1;
+  dom.isocenterTag.style.opacity = visible ? "" : "0";
+  if (visible) dom.isocenterTag.style.transform = "translate3d(" + p.x.toFixed(1) + "px," + p.y.toFixed(1) + "px,0) translate(-50%,-50%)";
+}
+
+function toggleImmersive(force) {
+  const enabled = typeof force === "boolean" ? force : !document.body.classList.contains("is-immersive");
+  document.body.classList.toggle("is-immersive", enabled);
+  const button = document.getElementById("immersive-button");
+  if (button) {
+    button.setAttribute("aria-pressed", String(enabled));
+    button.classList.toggle("is-active", enabled);
+  }
+  syncViewInsets();
+  showToast(t(state.lang, enabled ? "沉浸视图 · 按 F 退出" : "已恢复面板", enabled ? "Immersive view · press F to exit" : "Panels restored"));
 }
 
 function startBoot() {
@@ -153,6 +205,8 @@ function startBoot() {
     dom.boot.classList.add("is-hidden");
     document.body.classList.remove("is-booting");
     document.body.classList.add("is-ready");
+    syncViewInsets(true);
+    if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) scene.playIntro(2600);
     labels.refresh();
     setTimeout(() => { if (dom.boot) dom.boot.style.display = "none"; }, 850);
   }, 1580);
@@ -234,6 +288,7 @@ function bindEvents() {
     showToast(t(state.lang, state.labels ? "部件标注开启" : "部件标注关闭", state.labels ? "Labels on" : "Labels off"));
   });
   dom.resetViewButton.addEventListener("click", resetView);
+  document.getElementById("immersive-button")?.addEventListener("click", () => toggleImmersive());
   dom.isolateButton.addEventListener("click", toggleIsolate);
   dom.hideButton.addEventListener("click", toggleHideSelected);
   dom.lowPerfButton.addEventListener("click", () => setLowPerformance(!state.lowPerformance));
@@ -260,6 +315,9 @@ function bindEvents() {
   });
   window.addEventListener("keydown", (event) => {
     if (event.key === "Escape") { if (state.modalOpen) closeModal(); else closeDrawers(); }
+    if ((event.key === "f" || event.key === "F") && !event.metaKey && !event.ctrlKey && !event.altKey && !state.modalOpen && !event.target.closest("input, select, textarea") && window.innerWidth > 1080) {
+      event.preventDefault(); toggleImmersive();
+    }
     if (event.code === "Space" && !state.modalOpen && !event.target.closest("input, button, select, textarea") && state.mode === "anatomy") {
       event.preventDefault(); dom.playButton.click();
     }
@@ -649,7 +707,7 @@ function applyStaticLanguage() {
   dom.langButtons.forEach((button) => button.classList.toggle("is-active", button.dataset.lang === state.lang));
   dom.fieldButtons.forEach((button) => button.classList.toggle("is-active", Number(button.dataset.field) === state.field));
   if (dom.brandSub) dom.brandSub.textContent = t(state.lang, "通用 3.0 T 水平孔径超导 MRI · 教学数字孪生", "Generic 3.0 T horizontal-bore superconducting MRI · teaching digital twin");
-  const i18n = { modeAnatomy: t(state.lang, "装配解剖", "ANATOMY"), modePhysics: t(state.lang, "物理实验", "PHYSICS"), labels: t(state.lang, "标注", "LABELS"), resetView: t(state.lang, "复位", "RESET") };
+  const i18n = { modeAnatomy: t(state.lang, "装配解剖", "ANATOMY"), modePhysics: t(state.lang, "物理实验", "PHYSICS"), labels: t(state.lang, "标注", "LABELS"), resetView: t(state.lang, "复位", "RESET"), immersive: t(state.lang, "沉浸", "IMMERSIVE") };
   document.querySelectorAll("[data-i18n]").forEach((el) => { if (i18n[el.dataset.i18n]) el.textContent = i18n[el.dataset.i18n]; });
   dom.displayModes.forEach((button) => {
     const info = DISPLAY_LABELS[button.dataset.display];
@@ -715,6 +773,8 @@ function closeDrawers() {
 }
 function onResize() {
   if (window.innerWidth > 1080) closeDrawers();
+  else if (document.body.classList.contains("is-immersive")) toggleImmersive(false);
+  syncViewInsets(true);
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => { if (labels) labels.refresh(); }, 160);
 }
